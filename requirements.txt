@@ -1,0 +1,12 @@
+# Core runtime dependencies for the Baxter Creek analysis scripts.
+# Chosen from direct imports / file formats used by the pipeline scripts.
+
+PyYAML==6.0.3
+pandas
+numpy==2.4.2
+matplotlib==3.10.8
+scipy==1.17.0
+scikit-learn==1.8.0
+joblib==1.5.3
+openpyxl==3.1.5
+pyarrow==23.0.0

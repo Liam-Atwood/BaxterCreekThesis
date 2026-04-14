@@ -1,0 +1,330 @@
+# Baxter Creek thesis pipeline config
+#
+# Purpose:
+#   Store the main settings used by the current codebase.
+#
+# Editing rules:
+#   - Change settings here, not inside scripts.
+#   - Keep path names and window names stable once downstream steps use them.
+#   - Keep predictor_source, window_name, and predictor_metric explicit.
+#   - Commented keys below are supported options you can turn on if needed.
+#   - Legacy/backward-compatible keys are shown only as commented references.
+
+project:
+  # Brown Trout species code kept for the thesis analysis.
+  target_species_code: 78
+
+  # Inclusive analysis year range.
+  analysis_year_min: 2017
+  analysis_year_max: 2023
+
+  # Reproducibility seed used where scripts support it.
+  random_seed: 123
+
+
+sites:
+  # Site IDs treated as the Zion Line reach.
+  zion_line_site_ids: [BAX_UNK, BAX04, BAX05]
+
+  # Optional explicit non-Zion site IDs.
+  # If left empty, all other sites are treated as non-Zion.
+  non_zion_site_ids: []
+
+
+paths:
+  # Optional raw workbook directory used by 01_ingest_excel.py.
+  # Note: the current Snakefile still assumes raw Excel files are in data/raw.
+  # raw_dir: data/raw
+
+  # Main project folders.
+  interim_dir: data/interim
+  processed_dir: data/processed
+  results_tables: results/tables
+  results_figures: results/figures
+  results_models: results/models
+  reports_dir: reports
+
+
+validation:
+  # Plausibility limits used for validation checks.
+  length_mm_max_plausible: 600
+  weight_g_max_plausible: 8000
+  discharge_max_plausible: 999
+
+  # If true, missing hydro years become errors instead of warnings.
+  hard_fail_on_missing_hydro_years: false
+
+
+age_mixture:
+  # Turn the age-mixture step on or off.
+  enabled: true
+
+  # Primary fitting mode.
+  # Options:
+  #   by_year        = separate fit for each year
+  #   by_year_reach  = separate fit for each year x reach
+  #   pool_all_years = one pooled fit across all years
+  mode: by_year
+
+  # Only used when mode=pool_all_years or a pooling diagnostic is selected.
+  pool_split_by_reach: true
+
+  # Extra diagnostic runs beyond the main pipeline output.
+  # Current supported diagnostic:
+  #   pool_stable_years
+  diagnostics: []
+
+  # Years used by the pool_stable_years diagnostic.
+  stable_years: [2021, 2022, 2023]
+
+  # Range of Gaussian component counts tested.
+  k_min: 1
+  k_max: 6
+
+  # Minimum fish required in a fit group.
+  min_n_per_group: 20
+
+  # Stability rule for choosing k.
+  require_stable_k: true
+  min_delta_bic: 4
+
+  # If true, weak fits are kept and labelled instead of being dropped.
+  output_weak_years: true
+
+  # Anchoring settings for the juvenile workflow.
+  anchor_to_host_key: true
+  anchor_min_majority: 0.6
+  low_conf_threshold: 0.6
+  host_age_key_path: data/reference/host_age_key.csv
+
+  # Optional supported keys.
+  # min_component_separation_mm: 0
+
+  # Legacy supported keys (prefer the current keys above).
+  # group_level: year
+  # anchor_labels_to_host_key: true
+
+
+catch_curve:
+  # Turn the catch-curve step on or off.
+  enabled: true
+
+  # Age source used for catch-curve fitting.
+  # Options: mixture, anchored, host
+  age_source: host
+
+  # Primary recruited age window.
+  recruited_age_min: 2
+  recruited_age_max: 4
+
+  # Main feasibility guards.
+  min_nonzero_ages: 3
+  require_consecutive_ages: true
+  min_total_n_in_fit: 15
+  min_n_per_age: 3
+
+  # Exploratory structure options.
+  allow_gaps: false
+  plus_group_age: null
+
+  # Alternative age windows written to the sensitivity output.
+  sensitivity_ranges:
+    - {recruited_age_min: 2, recruited_age_max: 4}
+    - {recruited_age_min: 1, recruited_age_max: 4}
+
+  # Optional supported keys.
+  # group_level: year_reach
+  # bootstrap:
+  #   enabled: false
+  #   n_boot: 500
+
+
+natural_mortality_M:
+  # Sensitivity grid used when converting Z to F = Z - M.
+  values: [0.2, 0.3, 0.4]
+
+
+baseflow:
+  # Annual baseflow metric used to build baseflow_annual outputs.
+  # Common supported names in this project:
+  #   annual_min_daily_discharge_m3_per_s
+  #   p10
+  #   seven_day_min
+  metric: annual_min_daily_discharge_m3_per_s
+
+  # Reference list of acceptable alternative annual metrics.
+  # Informational in the current pipeline.
+  allow_alternatives: [p10, seven_day_min]
+
+  # Optional missing-data guard for annual/window calculations.
+  # max_missing_frac: 0.10
+
+  phenology:
+    # How emergence dates are assigned.
+    # Options:
+    #   fixed_mmdd      = one date used for all years
+    #   per_year_table  = look up emergence date from a table
+    emergence_method: fixed_mmdd
+
+    # Used when emergence_method=fixed_mmdd.
+    fixed_mmdd: "04-15"
+
+    # Used when emergence_method=per_year_table.
+    # CSV should include year and either emergence_date or date.
+    # per_year_table_path: data/reference/emergence_dates.csv
+
+  windows:
+    # Each window defines a pre-emergence period and the metrics calculated in it.
+    # Supported metric names:
+    #   seven_day_min
+    #   p10
+    #   min_daily
+
+    - name: pre_emerg_30_end28
+      window_len_days: 30
+      end_offset_days: 28
+      metrics: [seven_day_min, p10, min_daily]
+
+    - name: pre_emerg_30_end14
+      window_len_days: 30
+      end_offset_days: 14
+      metrics: [seven_day_min, p10, min_daily]
+
+    - name: pre_emerg_14_end28
+      window_len_days: 14
+      end_offset_days: 28
+      metrics: [seven_day_min, p10, min_daily]
+
+
+baseflow_model:
+  # Primary response for the main fitted model.
+  # Common supported named responses:
+  #   recruitment_index_age0
+  #   recruitment_index_age1
+  #   prop_age0_anchored
+  #   prop_age1_anchored
+  # Direct annual-metrics column names can also be used.
+  response: recruitment_index_age0
+
+  # Predictor lag applied within reach.
+  lag_years: 0
+
+  # Where the predictor comes from.
+  # Options:
+  #   annual = annual baseflow column
+  #   window = one configured pre-emergence window column
+  predictor_source: window
+
+  # Used when predictor_source=window.
+  # Keep these explicit for reproducibility.
+  window_name: pre_emerg_30_end14
+  predictor_metric: seven_day_min
+
+  # Main model settings.
+  # Reach options:
+  #   zion_line = Zion Line only
+  #   all / mpfra / * = aggregate across reaches
+  #   or another reach label present in the annual metrics table
+  reach: zion_line
+
+  # Annual effort column used by the model.
+  effort_column: shocker_seconds
+
+  # How effort enters the model.
+  # Options:
+  #   covariate
+  #   offset
+  #   cpue
+  effort_mode: covariate
+
+  # Minimum complete years required to fit the model.
+  min_years: 4
+
+  # Optional transforms.
+  log1p_response: false
+  log_transform_baseflow: false
+
+
+ml:
+  # Turn the ML step on or off.
+  enabled: true
+
+  # Time-aware evaluation method.
+  # Options:
+  #   rolling_origin
+  #   loyo
+  eval_method: rolling_origin
+
+  # Number of early years required before testing begins.
+  min_train_years: 3
+
+  # Optional shared fallback if a target does not provide min_years_required.
+  # min_years_required: 7
+
+  targets:
+    # One entry per prediction target.
+
+    - name: age0
+      response: recruitment_index_age0
+      lag_years: 0
+      min_years_required: 7
+      exploratory: false
+
+    - name: age1_lag1
+      response: recruitment_index_age1
+      lag_years: 1
+      min_years_required: 6
+      exploratory: true
+
+  # Effort settings used to build ML features.
+  effort_column: shocker_seconds
+
+  # Add one-hot reach indicators as features.
+  include_reach_indicator: true
+
+  features:
+    # Annual baseflow feature.
+    use_annual: true
+    annual_col: baseflow_annual
+
+    # Optional window-based baseflow feature.
+    use_window: true
+    window_name: pre_emerg_30_end28
+    window_metric: seven_day_min
+
+    # Optional previous observed target feature.
+    include_lagged_target: false
+
+    # Legacy supported fallback (top-level ml.effort_column takes priority).
+    # effort_column: shocker_seconds
+
+  # Models evaluated in the ML step.
+  # Supported names:
+  #   mean
+  #   mean_by_reach
+  #   lin_effort
+  #   ridge
+  #   tree
+  models: [mean, mean_by_reach, lin_effort, ridge]
+
+  ridge:
+    # Penalty strength used by ridge regression.
+    alpha: 1.0
+
+  tree:
+    # Optional small decision tree.
+    # The tree must also be listed in ml.models to run.
+    enabled: false
+    max_depth: 2
+    min_improved_folds: 2
+
+
+report:
+  # Report title and output base name.
+  title: Baxter Creek Analysis Report
+  output_basename: analysis_report
+
+  # Figure/section toggles for the final report.
+  make_juvenile_plot: true
+  make_catch_curve_feasibility_heatmap: true
+  include_ml_section: true

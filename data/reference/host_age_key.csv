@@ -1,0 +1,6 @@
+age,age_label,len_min_mm,len_max_mm,month,length_type,source
+0,0,0,110,10,fork_length_mm,host_october_scaled_figure
+1,1,110,200,10,fork_length_mm,host_october_scaled_figure
+2,2,200,290,10,fork_length_mm,host_october_scaled_figure
+3,3,290,360,10,fork_length_mm,host_october_scaled_figure
+4,4+,360,9999,10,fork_length_mm,host_october_scaled_figure

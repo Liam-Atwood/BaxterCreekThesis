@@ -1,0 +1,26 @@
+# Python / virtualenv
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Snakemake state
+.snakemake/
+
+# VCS / editor junk
+.git/
+.gitignore
+.DS_Store
+.vscode/
+.idea/
+__MACOSX/
+
+# Local pipeline outputs (mount these at runtime instead of baking them into the image)
+data/interim/
+data/processed/
+results/
+reports/
+
+# Large local artifacts / caches
+*.log

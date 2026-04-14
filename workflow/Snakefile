@@ -1,0 +1,444 @@
+# -----------------------------------------------------------------------------
+# Snakefile
+#
+# Purpose:
+#   Define the Baxter Creek pipeline order, shared paths, expected outputs,
+#   and rule-level logging.
+#
+# This workflow does not do the analysis itself.
+# It runs each script in order and checks for the files that should exist at
+# the end of each step.
+# -----------------------------------------------------------------------------
+
+from pathlib import Path
+
+shell.executable("/bin/bash")
+
+# -----------------------------------------------------------------------------
+# Purpose:
+#   Load the main project config file.
+# -----------------------------------------------------------------------------
+CONFIGFILE = "config/config.yaml"
+configfile: CONFIGFILE
+
+# -----------------------------------------------------------------------------
+# Purpose:
+#   Read the main project folders from the config.
+#   These paths are reused across multiple rules.
+# -----------------------------------------------------------------------------
+PATHS = config.get("paths", {})
+INTERIM_DIR = PATHS.get("interim_dir", "data/interim")
+PROCESSED_DIR = PATHS.get("processed_dir", "data/processed")
+RESULTS_TABLES = PATHS.get("results_tables", "results/tables")
+RESULTS_FIGURES = PATHS.get("results_figures", "results/figures")
+RESULTS_MODELS = PATHS.get("results_models", "results/models")
+REPORTS_DIR = PATHS.get("reports_dir", "reports")
+
+# -----------------------------------------------------------------------------
+# Purpose:
+#   Find the raw workbook inputs.
+#   If no .xlsx files are found, keep the raw folder itself as the input so the
+#   ingest rule still has a tracked dependency on the raw data location.
+# -----------------------------------------------------------------------------
+RAW_DIR = "data/raw"
+
+RAW_INPUTS = sorted(str(p) for p in Path(RAW_DIR).glob("*.xlsx"))
+if not RAW_INPUTS:
+    RAW_INPUTS = [RAW_DIR]
+
+# -----------------------------------------------------------------------------
+# Purpose:
+#   Read the small set of config values that change workflow targets.
+#   - predictor_source decides whether a window-use table is expected.
+#   - ml.enabled decides whether ML outputs are part of the final targets.
+# -----------------------------------------------------------------------------
+PREDICTOR_SOURCE = str(config.get("baseflow_model", {}).get("predictor_source", "window")).lower()
+ML_ENABLED = bool(config.get("ml", {}).get("enabled", False))
+
+# -----------------------------------------------------------------------------
+# Purpose:
+#   Define the script path used by each workflow rule.
+# -----------------------------------------------------------------------------
+INGEST_SCRIPT = "scripts/ingest/01_ingest_excel.py"
+VALIDATE_SCRIPT = "scripts/validate/02_validate_tables.py"
+BUILD_SCRIPT = "scripts/build/03_build_analysis_dataset.py"
+EXPLORE_SCRIPT = "scripts/analysis/00_explore_summaries.py"
+MIXTURE_SCRIPT = "scripts/analysis/10_age_mixture.py"
+CATCH_CURVE_SCRIPT = "scripts/analysis/20_catch_curve.py"
+BASEFLOW_SCRIPT = "scripts/analysis/30_baseflow_model.py"
+ML_SCRIPT = "scripts/analysis/40_ml_predict.py"
+REPORT_SCRIPT = "scripts/report/90_build_report.py"
+
+# -----------------------------------------------------------------------------
+# Purpose:
+#   Group expected outputs by workflow step.
+#   Keeping these file lists in one place makes the workflow easier to read and
+#   update.
+# -----------------------------------------------------------------------------
+BUILD_OUTPUTS = [
+    f"{PROCESSED_DIR}/brown_trout_fish.parquet",
+    f"{PROCESSED_DIR}/brown_trout_events.parquet",
+    f"{PROCESSED_DIR}/baseflow_annual.parquet",
+    f"{PROCESSED_DIR}/baseflow_windows.parquet",
+    f"{PROCESSED_DIR}/analysis_master.parquet",
+]
+
+INTERIM_OUTPUTS = [
+    f"{INTERIM_DIR}/definitions.parquet",
+    f"{INTERIM_DIR}/watersheds.parquet",
+    f"{INTERIM_DIR}/sites.parquet",
+    f"{INTERIM_DIR}/events.parquet",
+    f"{INTERIM_DIR}/fish_catch.parquet",
+    f"{INTERIM_DIR}/hydro_stations.parquet",
+    f"{INTERIM_DIR}/hydro_daily.parquet",
+    f"{INTERIM_DIR}/hydro_annual_extremes.parquet",
+    f"{INTERIM_DIR}/habitat_transect.parquet",
+    f"{INTERIM_DIR}/habitat_segment.parquet",
+    f"{INTERIM_DIR}/habitat_bank.parquet",
+    f"{INTERIM_DIR}/habitat_feature.parquet",
+    f"{INTERIM_DIR}/habitat_land.parquet",
+    f"{INTERIM_DIR}/chemistry.parquet",
+    f"{INTERIM_DIR}/species.parquet",
+    f"{INTERIM_DIR}/ingest_manifest.csv",
+]
+
+EXPLORE_OUTPUTS = [
+    f"{RESULTS_TABLES}/explore_status.parquet",
+    f"{RESULTS_TABLES}/explore_events_by_year.parquet",
+    f"{RESULTS_TABLES}/explore_fish_by_year.parquet",
+    f"{RESULTS_TABLES}/explore_length_summary.parquet",
+    f"{RESULTS_TABLES}/explore_baseflow_annual.parquet",
+    f"{RESULTS_FIGURES}/explore_sampling_events_per_year.png",
+    f"{RESULTS_FIGURES}/explore_brown_trout_counts_per_year.png",
+    f"{RESULTS_FIGURES}/explore_baseflow_timeseries.png",
+    f"{RESULTS_FIGURES}/explore_length_boxplot_zion_line.png",
+    f"{RESULTS_FIGURES}/explore_length_boxplot_other.png",
+]
+
+MIXTURE_OUTPUTS = [
+    f"{RESULTS_TABLES}/age_assignments.parquet",
+    f"{RESULTS_TABLES}/age_mixture_summary.parquet",
+    f"{RESULTS_TABLES}/age_mixture_bic.parquet",
+    f"{RESULTS_TABLES}/age_mixture_components.parquet",
+    f"{RESULTS_TABLES}/n_at_age.parquet",
+    f"{RESULTS_TABLES}/n_at_age_anchored.parquet",
+    f"{RESULTS_TABLES}/n_at_age_host.parquet",
+    f"{RESULTS_TABLES}/age_crosstab_class_vs_host.parquet",
+    f"{RESULTS_TABLES}/age_crosstab_anchored_vs_host.parquet",
+    f"{RESULTS_TABLES}/age_mixture_low_confidence.parquet",
+    f"{RESULTS_FIGURES}/age_mixture_assignments.png",
+]
+
+CATCH_CURVE_OUTPUTS = [
+    f"{RESULTS_TABLES}/mortality_Z.parquet",
+    f"{RESULTS_TABLES}/catch_curve_sensitivity.parquet",
+    f"{RESULTS_TABLES}/truncation_metrics.parquet",
+    f"{RESULTS_TABLES}/fishing_mortality_F_sensitivity.csv",
+]
+
+BASEFLOW_OUTPUTS = [
+    f"{RESULTS_TABLES}/annual_metrics_year_reach.parquet",
+    f"{RESULTS_TABLES}/baseflow_models.csv",
+    f"{RESULTS_FIGURES}/baseflow_scatter_age0.png",
+    f"{RESULTS_FIGURES}/baseflow_scatter_age1.png",
+]
+
+# -----------------------------------------------------------------------------
+# Purpose:
+#   Add the window-use table only when the workflow is using window predictors.
+# -----------------------------------------------------------------------------
+if PREDICTOR_SOURCE == "window":
+    BASEFLOW_OUTPUTS += [
+        f"{RESULTS_TABLES}/baseflow_windows_used.csv",
+    ]
+
+ML_OUTPUTS = [
+    f"{RESULTS_TABLES}/ml_predictions.parquet",
+    f"{RESULTS_TABLES}/ml_metrics.parquet",
+    f"{RESULTS_TABLES}/ml_coefficients.parquet",
+    f"{RESULTS_FIGURES}/ml_pred_vs_obs__age0.png",
+    f"{RESULTS_FIGURES}/ml_pred_vs_obs__age1_lag1.png",
+    f"{RESULTS_MODELS}/ml_model__age0__lin_effort.joblib",
+    f"{RESULTS_MODELS}/ml_model__age0__ridge.joblib",
+    f"{RESULTS_MODELS}/ml_model__age1_lag1__lin_effort.joblib",
+    f"{RESULTS_MODELS}/ml_model__age1_lag1__ridge.joblib",
+]
+
+REPORT_OUTPUTS = [
+    f"{REPORTS_DIR}/analysis_report.md",
+    f"{REPORTS_DIR}/analysis_report.html",
+    f"{RESULTS_FIGURES}/report_juvenile_indices.png",
+    f"{RESULTS_FIGURES}/catch_curve_feasibility_heatmap.png",
+]
+
+# -----------------------------------------------------------------------------
+# Purpose:
+#   Define the final files that should exist after a successful run.
+# -----------------------------------------------------------------------------
+FINAL_TARGETS = [
+    f"{REPORTS_DIR}/data_audit.html",
+    *BUILD_OUTPUTS,
+    *EXPLORE_OUTPUTS,
+    *MIXTURE_OUTPUTS,
+    *CATCH_CURVE_OUTPUTS,
+    *BASEFLOW_OUTPUTS,
+    *REPORT_OUTPUTS,
+]
+
+# -----------------------------------------------------------------------------
+# Purpose:
+#   Add ML outputs to the final targets only when ML is enabled.
+# -----------------------------------------------------------------------------
+if ML_ENABLED:
+    FINAL_TARGETS += ML_OUTPUTS
+
+# -----------------------------------------------------------------------------
+# Purpose:
+#   Define the files needed by the final report rule.
+#   ML outputs are added only when ML is enabled.
+# -----------------------------------------------------------------------------
+REPORT_INPUTS = [
+    f"{REPORTS_DIR}/data_audit.html",
+    *MIXTURE_OUTPUTS,
+    *CATCH_CURVE_OUTPUTS,
+    *BASEFLOW_OUTPUTS,
+]
+
+if ML_ENABLED:
+    REPORT_INPUTS += ML_OUTPUTS
+
+
+# -----------------------------------------------------------------------------
+# Rule: all
+# Purpose:
+#   Declare the final target files for the workflow.
+# -----------------------------------------------------------------------------
+rule all:
+    input:
+        FINAL_TARGETS
+
+
+# -----------------------------------------------------------------------------
+# Rule: ingest
+# Purpose:
+#   Run the ingest script to read raw workbook files and write interim tables.
+# -----------------------------------------------------------------------------
+rule ingest:
+    input:
+        RAW_INPUTS + [CONFIGFILE]
+    output:
+        INTERIM_OUTPUTS
+    params:
+        script=INGEST_SCRIPT
+    log:
+        f"{REPORTS_DIR}/logs/01_ingest.snakemake.log"
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p "{INTERIM_DIR}" $(dirname {log})
+        python {params.script} > {log} 2>&1
+        test -f "{INTERIM_DIR}/ingest_manifest.csv"
+        """
+
+
+# -----------------------------------------------------------------------------
+# Rule: validate
+# Purpose:
+#   Run the validation script to check interim tables and build the audit report.
+# -----------------------------------------------------------------------------
+rule validate:
+    input:
+        interim=rules.ingest.output,
+        cfg=CONFIGFILE
+    output:
+        audit=f"{REPORTS_DIR}/data_audit.html"
+    params:
+        script=VALIDATE_SCRIPT
+    log:
+        f"{REPORTS_DIR}/logs/02_validate_tables.snakemake.log"
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p $(dirname {log})
+        python {params.script} > {log} 2>&1
+        test -f {output.audit}
+        """
+
+
+# -----------------------------------------------------------------------------
+# Rule: build_analysis_dataset
+# Purpose:
+#   Build the main processed analysis tables used by later analysis steps.
+# -----------------------------------------------------------------------------
+rule build_analysis_dataset:
+    input:
+        audit=rules.validate.output.audit,
+        cfg=CONFIGFILE
+    output:
+        fish=f"{PROCESSED_DIR}/brown_trout_fish.parquet",
+        events=f"{PROCESSED_DIR}/brown_trout_events.parquet",
+        annual=f"{PROCESSED_DIR}/baseflow_annual.parquet",
+        windows=f"{PROCESSED_DIR}/baseflow_windows.parquet",
+        master=f"{PROCESSED_DIR}/analysis_master.parquet"
+    params:
+        script=BUILD_SCRIPT
+    log:
+        f"{REPORTS_DIR}/logs/03_build_analysis_dataset.snakemake.log"
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p $(dirname {log})
+        python {params.script} > {log} 2>&1
+        """
+
+
+# -----------------------------------------------------------------------------
+# Rule: explore_summaries
+# Purpose:
+#   Run the exploratory summary step for quick tables and figures.
+# -----------------------------------------------------------------------------
+rule explore_summaries:
+    input:
+        master=f"{PROCESSED_DIR}/analysis_master.parquet",
+        fish=f"{PROCESSED_DIR}/brown_trout_fish.parquet",
+        annual=f"{PROCESSED_DIR}/baseflow_annual.parquet",
+        windows=f"{PROCESSED_DIR}/baseflow_windows.parquet",
+        cfg=CONFIGFILE
+    output:
+        EXPLORE_OUTPUTS
+    params:
+        script=EXPLORE_SCRIPT
+    log:
+        f"{REPORTS_DIR}/logs/00_explore_summaries.snakemake.log"
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p "{RESULTS_TABLES}" "{RESULTS_FIGURES}" $(dirname {log})
+        python {params.script} > {log} 2>&1
+        test -f "{RESULTS_TABLES}/explore_status.parquet"
+        """
+
+
+# -----------------------------------------------------------------------------
+# Rule: age_mixture
+# Purpose:
+#   Run the age-mixture step and write age assignment outputs.
+# -----------------------------------------------------------------------------
+rule age_mixture:
+    input:
+        master=f"{PROCESSED_DIR}/analysis_master.parquet",
+        fish=f"{PROCESSED_DIR}/brown_trout_fish.parquet",
+        cfg=CONFIGFILE
+    output:
+        MIXTURE_OUTPUTS
+    params:
+        script=MIXTURE_SCRIPT
+    log:
+        f"{REPORTS_DIR}/logs/10_age_mixture.snakemake.log"
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p $(dirname {log})
+        python {params.script} > {log} 2>&1
+        """
+
+
+# -----------------------------------------------------------------------------
+# Rule: catch_curve
+# Purpose:
+#   Run the catch-curve step using age-assignment and age-count outputs.
+# -----------------------------------------------------------------------------
+rule catch_curve:
+    input:
+        age_assign=f"{RESULTS_TABLES}/age_assignments.parquet",
+        n_at_age=f"{RESULTS_TABLES}/n_at_age.parquet",
+        n_at_age_anchored=f"{RESULTS_TABLES}/n_at_age_anchored.parquet",
+        n_at_age_host=f"{RESULTS_TABLES}/n_at_age_host.parquet",
+        cfg=CONFIGFILE
+    output:
+        CATCH_CURVE_OUTPUTS
+    params:
+        script=CATCH_CURVE_SCRIPT
+    log:
+        f"{REPORTS_DIR}/logs/20_catch_curve.snakemake.log"
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p $(dirname {log})
+        python {params.script} > {log} 2>&1
+        """
+
+
+# -----------------------------------------------------------------------------
+# Rule: baseflow_model
+# Purpose:
+#   Run the baseflow analysis step and write annual metrics and model outputs.
+# -----------------------------------------------------------------------------
+rule baseflow_model:
+    input:
+        events=f"{PROCESSED_DIR}/brown_trout_events.parquet",
+        annual=f"{PROCESSED_DIR}/baseflow_annual.parquet",
+        windows=f"{PROCESSED_DIR}/baseflow_windows.parquet",
+        n_at_age_anchored=f"{RESULTS_TABLES}/n_at_age_anchored.parquet",
+        n_at_age_host=f"{RESULTS_TABLES}/n_at_age_host.parquet",
+        cfg=CONFIGFILE
+    output:
+        BASEFLOW_OUTPUTS
+    params:
+        script=BASEFLOW_SCRIPT
+    log:
+        f"{REPORTS_DIR}/logs/30_baseflow_model.snakemake.log"
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p $(dirname {log})
+        python {params.script} > {log} 2>&1
+        """
+
+
+# -----------------------------------------------------------------------------
+# Rule: ml_predict
+# Purpose:
+#   Run the optional ML step when its outputs are requested by the workflow.
+# -----------------------------------------------------------------------------
+rule ml_predict:
+    input:
+        annual_metrics=f"{RESULTS_TABLES}/annual_metrics_year_reach.parquet",
+        cfg=CONFIGFILE
+    output:
+        ML_OUTPUTS
+    params:
+        script=ML_SCRIPT
+    log:
+        f"{REPORTS_DIR}/logs/40_ml_predict.snakemake.log"
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p $(dirname {log})
+        python {params.script} > {log} 2>&1
+        """
+
+
+# -----------------------------------------------------------------------------
+# Rule: build_report
+# Purpose:
+#   Run the final report step using the outputs from earlier workflow stages.
+# -----------------------------------------------------------------------------
+rule build_report:
+    input:
+        REPORT_INPUTS
+    output:
+        md=f"{REPORTS_DIR}/analysis_report.md",
+        html=f"{REPORTS_DIR}/analysis_report.html",
+        juvenile_fig=f"{RESULTS_FIGURES}/report_juvenile_indices.png",
+        heatmap=f"{RESULTS_FIGURES}/catch_curve_feasibility_heatmap.png"
+    params:
+        script=REPORT_SCRIPT
+    log:
+        f"{REPORTS_DIR}/logs/90_build_report.snakemake.log"
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p $(dirname {log})
+        python {params.script} > {log} 2>&1
+        """

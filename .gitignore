@@ -1,0 +1,8 @@
+results/
+reports/
+data/interim/
+data/processed/
+.snakemake/
+.venv/
+.DS_Store
+__MACOSX/
